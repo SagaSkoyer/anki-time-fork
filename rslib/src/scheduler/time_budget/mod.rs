@@ -723,12 +723,12 @@ impl Collection {
     ///
     /// The batch is kept, so going back does not pause the reviewer while
     /// every card is scored again; the undone answer changes the other
-    /// cards' predictions very little, and the background prefetch replaces
-    /// the batch once the model has been replayed
-    /// ([Collection::prefetch_time_budget_cards]). An undo of anything but
-    /// an answer may have changed the cards themselves, so the batch is
-    /// dropped then (as it already is for the equivalent forward
-    /// operations).
+    /// cards' predictions very little, just as an answer does, and the next
+    /// refill scores them again. The model itself takes the answer back
+    /// exactly, without a replay (see [Collection::instant_history]). An
+    /// undo of anything but an answer may have changed the cards
+    /// themselves, so the batch is dropped then (as it already is for the
+    /// equivalent forward operations).
     pub(crate) fn time_budget_after_undo(&mut self, undone_answer: Option<CardId>) {
         let Some(card_id) = undone_answer else {
             self.state.time_budget_batch = None;
@@ -810,7 +810,7 @@ impl Collection {
         let Some(active) = self.active_time_budget(study_deck)? else {
             return Ok(false);
         };
-        // A full replay (after an undo, say) happens here, off the
+        // A full replay (after a Forget, say) happens here, off the
         // reviewer's thread; the batch scored with the stale model is
         // replaced.
         let rebuilt = self.rebuild_stale_instant_history()?;
@@ -1474,13 +1474,18 @@ mod test {
         // the batch is kept, so going back does not pause while every card
         // is scored again
         assert_eq!(col.state.time_budget_batch.as_ref().unwrap().cards, scored);
+        // and the model takes the answer back without a full replay
+        assert!(!col.instant_history()?.stale);
         // the undone card is shown again, first
         assert_eq!(queued_ids(&mut col)[0], shown);
         col.answer_good();
+        col.prefetch_time_budget_cards()?;
         col.undo()?;
         col.redo()?;
+        col.prefetch_time_budget_cards()?;
         col.undo()?;
         assert_eq!(queued_ids(&mut col)[0], shown);
+        assert!(!col.instant_history()?.stale);
         assert!(queued_ids(&mut col).contains(&first) && queued_ids(&mut col).contains(&second));
         Ok(())
     }
@@ -1536,6 +1541,9 @@ mod test {
             .collect();
         col.set_current_deck(deck.id)?;
         set_budget(&mut col, deck.id, DeckTimeBudget::default());
+        // the deck list warms the model before studying, so answers are
+        // picked up one at a time and can be taken back
+        assert!(!col.time_budget_status(true)?.decks[0].done);
         for _ in 0..3 {
             assert_eq!(queued_ids(&mut col)[0], new_cards[0]);
             col.answer_again();
@@ -1545,6 +1553,7 @@ mod test {
             let queue = col.get_queued_cards(100, false)?;
             assert_eq!(queue.cards[0].card.id, new_cards[0]);
             assert_eq!(queue.cards[0].kind, QueueEntryKind::New);
+            assert!(!col.instant_history()?.stale);
         }
         // answering after the undo works, with the model rebuilt or not
         col.answer_good();
@@ -1899,6 +1908,21 @@ mod test {
                 if scored { " (scored a batch)" } else { "" }
             );
         }
+
+        // going back: the background work after the card is shown again
+        // holds the collection, so the answer side waits on it
+        let started = std::time::Instant::now();
+        col.undo()?;
+        let undone = started.elapsed();
+        let started = std::time::Instant::now();
+        col.get_queued_cards(1, false)?;
+        let fetch = started.elapsed();
+        let started = std::time::Instant::now();
+        col.prefetch_time_budget_cards()?;
+        println!(
+            "undo in {undone:?}: next card in {fetch:?}, prefetch in {:?}",
+            started.elapsed()
+        );
         Ok(())
     }
 }

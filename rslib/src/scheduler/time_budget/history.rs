@@ -14,17 +14,24 @@
 //! - cards that are currently new are skipped.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::fmt;
 
 use crate::card::CardQueue;
 use crate::card::CardType;
 use crate::prelude::*;
+use crate::rwkv::instant::AnswerCheckpoint;
 use crate::rwkv::instant::InstantModel;
 use crate::rwkv::ReviewInput;
 use crate::scheduler::timing::SchedTimingToday;
 
 /// Answers fed to the model per call during a full replay.
 const REPLAY_CHUNK: usize = 16_384;
+
+/// How many of the latest review-log entries can be taken back without a
+/// full replay: as many steps as Anki's undo keeps.
+const UNDO_CHECKPOINTS: usize = crate::undo::UNDO_LIMIT;
 
 /// Matches Forget's revlog entry.
 const RESET_CONDITION: &str = "type = 4 and ease = 0 and factor = 0";
@@ -65,6 +72,29 @@ struct CardHistory {
     last_kind: i64,
 }
 
+/// The history as it was before one review-log entry was picked up, so that
+/// when the entry is removed again (an undo) it can be put back instead of
+/// replaying the whole log. Kept in memory only, for the latest
+/// [UNDO_CHECKPOINTS] entries: older ones can no longer be undone.
+struct EntryCheckpoint {
+    /// The entry this was taken before.
+    review_id: i64,
+    /// Where the replay stood in the log before the entry.
+    last_revlog_id: i64,
+    revlog_count: i64,
+    /// None for entries the model does not replay (Set Due Date, filtered
+    /// previews and the like), which only move the position.
+    answer: Option<ReplayedAnswer>,
+}
+
+/// An answer the model replayed, and what it changed.
+struct ReplayedAnswer {
+    card_id: i64,
+    /// The card's history before the answer; None if it had none.
+    card: Option<CardHistory>,
+    model: AnswerCheckpoint,
+}
+
 /// The day a review belongs to, relative to the scheduler's current day.
 fn historical_day_offset(review_id: i64, timing: &SchedTimingToday) -> i64 {
     let review_secs = review_id / 1000;
@@ -91,12 +121,17 @@ pub(crate) struct InstantHistory {
     last_revlog_id: i64,
     revlog_count: i64,
     cards: HashMap<i64, CardHistory>,
-    /// The review log no longer extends what was replayed (an undo, Forget,
-    /// a relearned new card or a sync of older entries). Predictions still
+    /// The review log no longer extends what was replayed, and the change
+    /// could not be taken back with [Self::checkpoints] (a Forget, a
+    /// relearned new card, a sync of older entries, or an undo of an entry
+    /// picked up before the model was rebuilt or loaded). Predictions still
     /// use this state until a rebuild replaces it in the background.
-    stale: bool,
+    pub(super) stale: bool,
     /// Loaded from the saved state rather than replayed.
     restored: bool,
+    /// The latest entries picked up, oldest first, so an undo can take them
+    /// back. Cleared when the history goes stale.
+    checkpoints: VecDeque<EntryCheckpoint>,
 }
 
 impl fmt::Debug for InstantHistory {
@@ -108,6 +143,7 @@ impl fmt::Debug for InstantHistory {
             .field("last_revlog_id", &self.last_revlog_id)
             .field("revlog_count", &self.revlog_count)
             .field("cards", &self.cards.len())
+            .field("checkpoints", &self.checkpoints.len())
             .finish()
     }
 }
@@ -128,6 +164,7 @@ impl InstantHistory {
             cards: HashMap::new(),
             stale: false,
             restored: false,
+            checkpoints: VecDeque::new(),
         })
     }
 
@@ -225,18 +262,58 @@ impl InstantHistory {
         }
     }
 
+    /// The input for the next answer picked up from the log, which starts a
+    /// card's history if it is a learning answer of a card with none yet.
+    fn next_answer_input(&mut self, row: &HistoryRow, timing: &SchedTimingToday) -> ReviewInput {
+        let learning_start = row.review_kind == 0 && !self.cards.contains_key(&row.card_id);
+        self.answer_input(row, learning_start, timing)
+    }
+
     fn replay(&mut self, inputs: Vec<ReviewInput>) -> Result<()> {
         self.model.replay(inputs).or_invalid("RWKV replay")
+    }
+
+    fn push_checkpoint(&mut self, checkpoint: EntryCheckpoint) {
+        self.checkpoints.push_back(checkpoint);
+        if self.checkpoints.len() > UNDO_CHECKPOINTS {
+            self.checkpoints.pop_front();
+        }
+    }
+
+    /// Puts the history back to before the entry `checkpoint` was taken for.
+    /// Only the newest checkpoint may be restored.
+    fn restore_checkpoint(&mut self, checkpoint: EntryCheckpoint) -> Result<()> {
+        if let Some(answer) = checkpoint.answer {
+            self.model.restore(answer.model).or_invalid("RWKV undo")?;
+            match answer.card {
+                Some(card) => self.cards.insert(answer.card_id, card),
+                None => self.cards.remove(&answer.card_id),
+            };
+        }
+        self.last_revlog_id = checkpoint.last_revlog_id;
+        self.revlog_count = checkpoint.revlog_count;
+        Ok(())
+    }
+
+    /// Whether the log still holds every entry replayed, unchanged.
+    fn extended_by(&self, extent: &RevlogExtent) -> bool {
+        extent.kept == self.revlog_count && extent.last_id >= self.last_revlog_id
+    }
+
+    fn mark_stale(&mut self) {
+        self.stale = true;
+        self.checkpoints.clear();
     }
 }
 
 impl Collection {
     /// The RWKV-Instant model, with every answer in the review log replayed.
     /// The model is restored from disk or replayed in full the first time;
-    /// after that, new answers are added. If the review log changed in a way
-    /// that needs a full replay, the current model is returned marked stale,
-    /// and new answers keep being added to it until a replay replaces it:
-    /// see [Collection::rebuild_stale_instant_history].
+    /// after that, new answers are added, and the latest ones taken back
+    /// again if they are removed from the log (an undo). If the review log
+    /// changed in a way that needs a full replay, the current model is
+    /// returned marked stale, and new answers keep being added to it until a
+    /// replay replaces it: see [Collection::rebuild_stale_instant_history].
     pub(crate) fn instant_history(&mut self) -> Result<&mut InstantHistory> {
         let timing = self.timing_today()?;
         let zero = day_zero(&timing);
@@ -248,20 +325,55 @@ impl Collection {
             Some(history) if same_day_zero(history.day_zero, zero) => history,
             _ => self.build_instant_history(&timing)?,
         };
-        let extent = self.revlog_extent(history.last_revlog_id)?;
+        let mut extent = self.revlog_extent(history.last_revlog_id)?;
+        if !history.extended_by(&extent) && self.rewind_instant_history(&mut history)? {
+            extent = self.revlog_extent(history.last_revlog_id)?;
+        }
         if (history.last_revlog_id != extent.last_id || history.revlog_count != extent.count)
             && !self.append_instant_history(&mut history, &timing, &extent)?
         {
             // The log no longer extends what was replayed, so a full replay
             // is needed to be exact. Until one happens, carry on from the
-            // log as it stands: that keeps the answers given after an undo
-            // in the model, rather than freezing it for the session (a
-            // client with no background prefetch never rebuilds).
-            history.stale = true;
+            // log as it stands: that keeps the answers given since in the
+            // model, rather than freezing it for the session (a client with
+            // no background prefetch never rebuilds).
+            history.mark_stale();
             history.last_revlog_id = extent.last_id;
             history.revlog_count = extent.count;
         }
         Ok(self.state.instant_history.insert(history))
+    }
+
+    /// Takes back the latest entries picked up that are no longer in the log
+    /// (an undo), newest first, from [InstantHistory::checkpoints]. Returns
+    /// true if any were. Whether that was enough is left to the caller: an
+    /// entry removed from further back still needs a full replay.
+    fn rewind_instant_history(&mut self, history: &mut InstantHistory) -> Result<bool> {
+        let Some(oldest) = history.checkpoints.front() else {
+            return Ok(false);
+        };
+        let present: HashSet<i64> = self
+            .storage
+            .db
+            .prepare_cached("select id from revlog where id >= ?")?
+            .query_map([oldest.review_id], |row| row.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        let mut rewound = false;
+        while history
+            .checkpoints
+            .back()
+            .is_some_and(|checkpoint| !present.contains(&checkpoint.review_id))
+        {
+            let checkpoint = history.checkpoints.pop_back().unwrap();
+            if let Err(err) = history.restore_checkpoint(checkpoint) {
+                // the model may be partly restored: leave it to a rebuild
+                tracing::warn!("RWKV-Instant undo failed: {err}");
+                history.mark_stale();
+                return Ok(true);
+            }
+            rewound = true;
+        }
+        Ok(rewound)
     }
 
     /// Replays the whole review log if the model is stale. Slow on large
@@ -294,7 +406,7 @@ impl Collection {
     }
 
     /// Replay entries added since the last sync. Returns false if a full
-    /// rebuild is needed instead.
+    /// rebuild is needed instead, leaving the history as it was.
     fn append_instant_history(
         &mut self,
         history: &mut InstantHistory,
@@ -303,7 +415,7 @@ impl Collection {
     ) -> Result<bool> {
         // The replayed entries must all still be there, with nothing older
         // added (an undo, Check Database or a sync can change them).
-        if extent.kept != history.revlog_count || extent.last_id < history.last_revlog_id {
+        if !history.extended_by(extent) {
             return Ok(false);
         }
         let resets: i64 = self.storage.db.query_row(
@@ -315,22 +427,79 @@ impl Collection {
             return Ok(false);
         }
         let rows = self.instant_history_rows(Some(history.last_revlog_id))?;
-        let mut inputs = Vec::with_capacity(rows.len());
+        let mut last_kinds = HashMap::new();
         for row in &rows {
-            let previous_kind = history.cards.get(&row.card_id).map(|card| card.last_kind);
-            if row.review_kind == 0 && previous_kind.is_some_and(|kind| kind != 0) {
+            let previous_kind = last_kinds
+                .get(&row.card_id)
+                .or_else(|| history.cards.get(&row.card_id).map(|card| &card.last_kind));
+            if row.review_kind == 0 && previous_kind.is_some_and(|kind| *kind != 0) {
                 // a new learning start discards the card's earlier history
                 return Ok(false);
             }
-            inputs.push(history.answer_input(
-                row,
-                previous_kind.is_none() && row.review_kind == 0,
-                timing,
-            ));
+            last_kinds.insert(row.card_id, row.review_kind);
         }
+        // Every new entry, answers or not, so each of the latest can be
+        // taken back.
+        let entry_ids: Vec<i64> = self
+            .storage
+            .db
+            .prepare_cached("select id from revlog where id > ? order by id")?
+            .query_map([history.last_revlog_id], |row| row.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        let known: HashSet<i64> = entry_ids.iter().copied().collect();
+        if history.revlog_count + entry_ids.len() as i64 != extent.count
+            || rows.iter().any(|row| !known.contains(&row.review_id))
+        {
+            // changed in between; should not happen
+            return Ok(false);
+        }
+
+        // Entries too old to be undone are replayed together; the latest
+        // one at a time, each after a checkpoint of what it changes.
+        let first_undoable = entry_ids.len().saturating_sub(UNDO_CHECKPOINTS);
+        let split = entry_ids.get(first_undoable).map_or(rows.len(), |id| {
+            rows.partition_point(|row| row.review_id < *id)
+        });
+        let (older, latest) = rows.split_at(split);
+        let inputs = older
+            .iter()
+            .map(|row| history.next_answer_input(row, timing))
+            .collect();
         history.replay(inputs)?;
-        history.last_revlog_id = extent.last_id;
-        history.revlog_count = extent.count;
+        if first_undoable > 0 {
+            // the older entries are no longer the latest
+            history.checkpoints.clear();
+            history.last_revlog_id = entry_ids[first_undoable - 1];
+            history.revlog_count += first_undoable as i64;
+        }
+        let mut latest = latest.iter().peekable();
+        for &entry_id in &entry_ids[first_undoable..] {
+            let answer = match latest.next_if(|row| row.review_id == entry_id) {
+                Some(row) => {
+                    let card = history.cards.get(&row.card_id).copied();
+                    let input = history.next_answer_input(row, timing);
+                    let model = history.model.checkpoint(&input);
+                    history.replay(vec![input])?;
+                    Some(ReplayedAnswer {
+                        card_id: row.card_id,
+                        card,
+                        model,
+                    })
+                }
+                None => None,
+            };
+            let checkpoint = EntryCheckpoint {
+                review_id: entry_id,
+                last_revlog_id: history.last_revlog_id,
+                revlog_count: history.revlog_count,
+                answer,
+            };
+            history.push_checkpoint(checkpoint);
+            history.last_revlog_id = entry_id;
+            history.revlog_count += 1;
+        }
+        debug_assert_eq!(history.last_revlog_id, extent.last_id);
+        debug_assert_eq!(history.revlog_count, extent.count);
         Ok(true)
     }
 
@@ -554,6 +723,7 @@ impl InstantHistory {
             cards,
             stale: false,
             restored: true,
+            checkpoints: VecDeque::new(),
         })
     }
 }
@@ -635,6 +805,139 @@ mod test {
             },
             false,
         )?;
+        Ok(())
+    }
+
+    /// What Anki's undo of the latest entry does to the log.
+    fn remove_last(col: &mut Collection) -> Result<()> {
+        col.storage.db.execute(
+            "delete from revlog where id = (select max(id) from revlog)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// A Set Due Date entry, which the model does not replay.
+    fn add_set_due_date(col: &mut Collection, card: CardId, offset: i64) -> Result<()> {
+        col.storage.add_revlog_entry(
+            &crate::revlog::RevlogEntry {
+                id: RevlogId(TimestampMillis::now().0 - offset),
+                cid: card,
+                button_chosen: 0,
+                ease_factor: 2500,
+                review_kind: crate::revlog::RevlogReviewKind::Manual,
+                ..Default::default()
+            },
+            false,
+        )?;
+        Ok(())
+    }
+
+    fn review_card(col: &mut Collection, note: i64) -> Result<Card> {
+        let mut card = Card::new(NoteId(note), 0, DeckId(1), 0);
+        card.ctype = CardType::Review;
+        card.queue = CardQueue::Review;
+        col.storage.add_card(&mut card)?;
+        add_answer(col, card.id, 20, 0)?;
+        add_answer(col, card.id, 10, 0)?;
+        Ok(card)
+    }
+
+    fn predict_all(col: &mut Collection, cards: &[Card]) -> Result<Vec<f32>> {
+        let timing = col.timing_today()?;
+        let queries: Vec<_> = cards
+            .iter()
+            .map(|card| QueryCard {
+                card,
+                preset_id: Some(1),
+            })
+            .collect();
+        col.instant_history()?.predict(&queries, &timing)
+    }
+
+    /// Predictions from a full replay of the log as it stands.
+    fn predict_replayed(col: &mut Collection, cards: &[Card]) -> Result<Vec<f32>> {
+        col.state.instant_history = None;
+        predict_all(col, cards)
+    }
+
+    #[test]
+    fn undone_answers_are_taken_back_exactly() -> Result<()> {
+        let mut col = Collection::new();
+        let cards = vec![review_card(&mut col, 1)?, review_card(&mut col, 2)?];
+        let before = predict_all(&mut col, &cards)?;
+
+        // answers are picked up one at a time, as while reviewing
+        add_answer(&mut col, cards[0].id, 0, 3000)?;
+        let after_first = predict_all(&mut col, &cards)?;
+        assert_ne!(after_first, before);
+        add_answer(&mut col, cards[1].id, 0, 2000)?;
+        add_set_due_date(&mut col, cards[1].id, 1000)?;
+        predict_all(&mut col, &cards)?;
+
+        // undoing them, newest first, puts the model back each time with no
+        // replay
+        remove_last(&mut col)?;
+        remove_last(&mut col)?;
+        assert_eq!(predict_all(&mut col, &cards)?, after_first);
+        assert!(!col.instant_history()?.stale);
+        remove_last(&mut col)?;
+        assert_eq!(predict_all(&mut col, &cards)?, before);
+        let history = col.instant_history()?;
+        assert!(!history.stale);
+        assert!(history.checkpoints.is_empty());
+        assert_eq!(predict_replayed(&mut col, &cards)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_undone_and_given_again_before_it_is_picked_up() -> Result<()> {
+        let mut col = Collection::new();
+        let cards = vec![review_card(&mut col, 1)?, review_card(&mut col, 2)?];
+        predict_all(&mut col, &cards)?;
+        add_answer(&mut col, cards[0].id, 0, 3000)?;
+        predict_all(&mut col, &cards)?;
+        // undo, then answer it again (a different button and time)
+        remove_last(&mut col)?;
+        add_answer(&mut col, cards[0].id, 0, 1000)?;
+        let answered_again = predict_all(&mut col, &cards)?;
+        assert!(!col.instant_history()?.stale);
+        assert_eq!(predict_replayed(&mut col, &cards)?, answered_again);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_latest_entries_can_be_taken_back() -> Result<()> {
+        let mut col = Collection::new();
+        let cards = vec![review_card(&mut col, 1)?, review_card(&mut col, 2)?];
+        predict_all(&mut col, &cards)?;
+        // more answers than can be undone, picked up together (as after a
+        // sync)
+        for index in 0..UNDO_CHECKPOINTS + 2 {
+            add_answer(&mut col, cards[index % 2].id, 0, 100_000 - index as i64)?;
+        }
+        predict_all(&mut col, &cards)?;
+        assert_eq!(col.instant_history()?.checkpoints.len(), UNDO_CHECKPOINTS);
+        for _ in 0..UNDO_CHECKPOINTS {
+            remove_last(&mut col)?;
+            predict_all(&mut col, &cards)?;
+            assert!(!col.instant_history()?.stale);
+        }
+        let taken_back = predict_all(&mut col, &cards)?;
+        // one more is from before the latest, so it needs a full replay
+        let older = col
+            .storage
+            .get_revlog_entry(RevlogId(col.storage.db.query_row(
+                "select max(id) from revlog",
+                [],
+                |row| row.get(0),
+            )?))?
+            .unwrap();
+        remove_last(&mut col)?;
+        assert!(col.instant_history()?.stale);
+        // taking the others back one by one agreed with a full replay
+        col.storage.add_revlog_entry(&older, false)?;
+        assert_eq!(predict_replayed(&mut col, &cards)?, taken_back);
         Ok(())
     }
 
@@ -726,15 +1029,17 @@ mod test {
         assert!(!history.stale);
         assert_ne!(history.predict(&query, &timing)?, before);
 
-        // a removed entry (an undo) marks it stale
-        let remove_last = |col: &mut Collection| -> Result<()> {
-            col.storage.db.execute(
-                "delete from revlog where id = (select max(id) from revlog)",
-                [],
-            )?;
-            Ok(())
-        };
+        // an undo of that answer takes it back
         remove_last(&mut col)?;
+        let history = col.instant_history()?;
+        assert!(!history.stale);
+        assert_eq!(history.predict(&query, &timing)?, before);
+
+        // an entry removed from before the restore marks it stale
+        col.storage.db.execute(
+            "delete from revlog where id = (select min(id) from revlog)",
+            [],
+        )?;
         assert!(col.instant_history()?.stale);
 
         // answers given while it is stale are still added, so the model does
@@ -746,11 +1051,9 @@ mod test {
         assert_ne!(history.predict(&query, &timing)?, stale_prediction);
 
         // a background rebuild replays the log and clears the flag
-        remove_last(&mut col)?;
         assert!(col.rebuild_stale_instant_history()?);
         let history = col.instant_history()?;
         assert!(!history.stale && !history.restored);
-        assert_eq!(history.predict(&query, &timing)?, before);
         drop(dir);
         Ok(())
     }

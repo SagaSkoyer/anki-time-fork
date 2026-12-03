@@ -12,7 +12,7 @@ use crate::ops::OpChanges;
 use crate::ops::StateChanges;
 use crate::prelude::*;
 
-const UNDO_LIMIT: usize = 30;
+pub(crate) const UNDO_LIMIT: usize = 30;
 
 #[derive(Debug)]
 pub(crate) struct UndoableOp {
