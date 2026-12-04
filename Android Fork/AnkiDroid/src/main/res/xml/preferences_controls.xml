@@ -10,6 +10,11 @@
 
     <SwitchPreferenceCompat
         android:defaultValue="false"
+        android:key="@string/two_finger_scroll_preference"
+        android:summary="@string/two_finger_scroll_summary"
+        android:title="@string/two_finger_scroll" />
+    <SwitchPreferenceCompat
+        android:defaultValue="false"
         android:disableDependentsState="false"
         android:key="@string/gestures_preference"
         android:summary="@string/gestures_summ"

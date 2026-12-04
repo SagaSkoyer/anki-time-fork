@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+<!-- Two finger scroll (Settings › Controls). English only, like time_budget.xml. -->
+<resources>
+    <string name="two_finger_scroll">2 finger scroll</string>
+    <string name="two_finger_scroll_summary">Require two fingers to scroll card content</string>
+</resources>
