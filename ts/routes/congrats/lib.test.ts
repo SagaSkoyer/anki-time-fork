@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "vitest";
 
-import { wholePercentBelow } from "./lib";
+import { recallVsTarget, wholePercentBelow } from "./lib";
 
 describe("wholePercentBelow", () => {
     test("rounds down", () => {
@@ -15,5 +15,15 @@ describe("wholePercentBelow", () => {
         expect(wholePercentBelow(0.29)).toBe(29);
         expect(wholePercentBelow(0.57)).toBe(57);
         expect(wholePercentBelow(1)).toBe(100);
+    });
+});
+
+describe("recallVsTarget", () => {
+    test("compares with the minimum and maximum", () => {
+        expect(recallVsTarget(0.55, 0.6, 0.95)).toBe("below");
+        expect(recallVsTarget(0.6, 0.6, 0.95)).toBe("inside");
+        expect(recallVsTarget(0.83, 0.6, 0.95)).toBe("inside");
+        expect(recallVsTarget(0.95, 0.6, 0.95)).toBe("above");
+        expect(recallVsTarget(0.96, 0.6, 0.95)).toBe("above");
     });
 });

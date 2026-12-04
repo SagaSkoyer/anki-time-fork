@@ -17,7 +17,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     import { daysToRevlogRange } from "../graphs/graph-helpers";
     import RetentionOverTimeGraph from "../graphs/RetentionOverTimeGraph.svelte";
-    import { buildNextLearnMsg, wholePercentBelow } from "./lib";
+    import { buildNextLearnMsg, buildReviewedBelowMsg } from "./lib";
     import { onMount } from "svelte";
 
     export let info: CongratsInfoResponse;
@@ -33,13 +33,20 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // a deck studied with a time budget, before continuing past its goal
     let timeBudget: TimeBudgetCongrats | undefined;
     $: timeBudget = info.timeBudget?.continued === false ? info.timeBudget : undefined;
+    // the budget's minimum and maximum desired retention, if sent
+    function targetOf(
+        budget: TimeBudgetCongrats,
+    ): { min: number; max: number } | undefined {
+        const retention = budget.retentionOverTime;
+        return retention?.targetMin !== undefined && retention.targetMax !== undefined
+            ? { min: retention.targetMin, max: retention.targetMax }
+            : undefined;
+    }
     let reviewedBelowMsg: string | undefined;
     $: reviewedBelowMsg =
         timeBudget?.lowestRecall === undefined
             ? undefined
-            : tr.schedulingTimeBudgetReviewedBelow({
-                  percent: String(wholePercentBelow(timeBudget.lowestRecall)),
-              });
+            : buildReviewedBelowMsg(timeBudget.lowestRecall, targetOf(timeBudget));
     // the graph only needs its own part of the stats
     let retentionData: GraphsResponse | undefined;
     $: retentionData = timeBudget?.retentionOverTime
