@@ -430,6 +430,9 @@ open class PrefsRepository protected constructor(
                 false -> TapGestureMode.FOUR_POINT
             }
 
+    /** Whether card content only scrolls with two (or more) fingers, see `CardAppearance.TWO_FINGER_SCROLL_CSS` */
+    val isTwoFingerScrollEnabled by booleanPref(R.string.two_finger_scroll_preference, false)
+
     //endregion
     // ************************************** Accessibility ************************************* //
 

@@ -26,6 +26,8 @@ that, the app has:
 - **Reviewer**: the next batch of cards is scored while a question is shown, in both the classic
   and the new study screen.
 - **Statistics**: the Retention Over Time graph, which comes with the core's web pages.
+- **2 finger scroll** (Settings › Controls, off by default): card content only scrolls with two
+  fingers, so a one-finger swipe doesn't move the card. Works in both study screens.
 
 The RWKV state is saved next to the collection (`collection.rwkv`) when the collection closes,
 as on the desktop. It is not synced: each device replays its review log once.

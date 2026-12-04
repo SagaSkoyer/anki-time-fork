@@ -40,6 +40,7 @@ import com.ichi2.anki.DispatchKeyEventListener
 import com.ichi2.anki.Flag
 import com.ichi2.anki.R
 import com.ichi2.anki.android.AnkiShakeDetector
+import com.ichi2.anki.cardviewer.CardAppearance
 import com.ichi2.anki.cardviewer.Gesture
 import com.ichi2.anki.common.annotations.NeedsTest
 import com.ichi2.anki.common.destinations.DeckOptionsDestination
@@ -752,6 +753,17 @@ class ReviewerFragment :
                 if (it == 100) return@let
                 val scale = it / 100.0
                 val script = """document.body.style.zoom = `$scale`;"""
+                view?.evaluateJavascript(script, null)
+            }
+            if (Prefs.isTwoFingerScrollEnabled) {
+                val css = CardAppearance.TWO_FINGER_SCROLL_CSS.trim()
+                val script =
+                    """(() => {
+                    |    const style = document.createElement("style");
+                    |    style.textContent = `$css`;
+                    |    document.head.appendChild(style);
+                    |})();
+                    """.trimMargin()
                 view?.evaluateJavascript(script, null)
             }
         }

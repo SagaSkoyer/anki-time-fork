@@ -5,6 +5,7 @@ package com.ichi2.anki.cardviewer
 import android.content.SharedPreferences
 import androidx.annotation.CheckResult
 import com.ichi2.anki.reviewer.ReviewerCustomFonts
+import com.ichi2.anki.settings.Prefs
 import com.ichi2.anki.settings.enums.DayTheme
 import com.ichi2.anki.settings.enums.NightTheme
 import com.ichi2.themes.Themes.currentTheme
@@ -16,6 +17,7 @@ class CardAppearance(
     private val imageZoom: Int,
     private val centerVertically: Boolean,
     private val fontScale: Float,
+    private val twoFingerScroll: Boolean = false,
 ) {
     /** Below could be in a better abstraction.  */
     fun appendCssStyle(style: StringBuilder) {
@@ -32,6 +34,10 @@ class CardAppearance(
         // Zoom images
         if (imageZoom != 100) {
             style.append("img { zoom: ${imageZoom / 100.0} }\n")
+        }
+
+        if (twoFingerScroll) {
+            style.append(TWO_FINGER_SCROLL_CSS)
         }
     }
 
@@ -69,6 +75,14 @@ class CardAppearance(
     fun getCardClass(oneBasedCardOrdinal: Int): String = "card card$oneBasedCardOrdinal" + getCssClasses()
 
     companion object {
+        /**
+         * Only multi-finger panning (and zooming) is left to the WebView: a single finger no
+         * longer scrolls the card or its scrollable elements, but taps and swipe gestures still
+         * reach the gesture handlers. Applied to every element because `touch-action` is reset
+         * by each nested scroll container.
+         */
+        const val TWO_FINGER_SCROLL_CSS = "* { touch-action: pinch-zoom !important; }\n"
+
         private val nightModeClassRegex = Regex("\\.night(?:_m|M)ode\\b")
 
         fun create(
@@ -79,7 +93,8 @@ class CardAppearance(
             val cardZoom = preferences.getInt("cardZoom", 100)
             val imageZoom = preferences.getInt("imageZoom", 100)
             val centerVertically = preferences.getBoolean("centerVertically", false)
-            return CardAppearance(customFonts, cardZoom, imageZoom, centerVertically, fontScale)
+            val twoFingerScroll = Prefs.isTwoFingerScrollEnabled
+            return CardAppearance(customFonts, cardZoom, imageZoom, centerVertically, fontScale, twoFingerScroll)
         }
 
         fun fixBoldStyle(content: String): String {

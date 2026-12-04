@@ -100,6 +100,7 @@
     <string name="pref_controls_screen_key">controlsScreen</string>
     <string name="gestures_preference">gestures</string>
     <string name="gestures_corner_touch_preference">gestureCornerTouch</string>
+    <string name="two_finger_scroll_preference">twoFingerScroll</string>
     <string name="nav_drawer_gesture_key">gestureFullScreenNavigationDrawer</string>
     <string name="pref_keyboard_shortcuts_key">showKeyboardShortcuts</string>
     <string name="pref_swipe_sensitivity_key">swipeSensitivity</string>
