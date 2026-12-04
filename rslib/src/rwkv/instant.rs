@@ -9,7 +9,9 @@ use std::io::Read;
 use std::io::Write;
 
 use super::ReviewInput;
+use super::ReviewStateOwned;
 use super::RwkvInference;
+use super::RwkvInferenceState;
 use super::RwkvWarmUpSnapshot;
 use super::StatePrecision;
 
@@ -25,6 +27,19 @@ const UNUSED_MAX_INTERVAL_DAYS: u32 = 36_500;
 
 pub(crate) struct InstantModel {
     engine: RwkvInference,
+}
+
+/// Everything replaying one answer changes in the model, as it was before:
+/// the recurrent states of the answer's card, note, deck and preset and the
+/// global state, and the card's feature counters, ID encodings and curve.
+/// See [InstantModel::checkpoint].
+pub(crate) struct AnswerCheckpoint {
+    card_id: i64,
+    note_id: Option<i64>,
+    deck_id: Option<i64>,
+    preset_id: Option<i64>,
+    states: ReviewStateOwned,
+    features: RwkvInferenceState,
 }
 
 impl InstantModel {
@@ -46,6 +61,38 @@ impl InstantModel {
             return Ok(());
         }
         self.engine.warm_up_reviews(reviews, false).map(|_| ())
+    }
+
+    /// The parts of the model that replaying `review` next will change.
+    /// Restoring it after the replay takes the answer back exactly.
+    pub(crate) fn checkpoint(&self, review: &ReviewInput) -> AnswerCheckpoint {
+        AnswerCheckpoint {
+            card_id: review.card_id,
+            note_id: review.note_id,
+            deck_id: review.deck_id,
+            preset_id: review.preset_id,
+            states: self.engine.warm_up_state(review),
+            features: self.engine.state_for_review(
+                review.card_id,
+                review.note_id,
+                review.deck_id,
+                review.preset_id,
+            ),
+        }
+    }
+
+    /// Puts back what [Self::checkpoint] saved. With several answers
+    /// replayed since, their checkpoints must be restored newest first.
+    pub(crate) fn restore(&mut self, checkpoint: AnswerCheckpoint) -> io::Result<()> {
+        self.engine.restore_warm_up_state(
+            checkpoint.card_id,
+            checkpoint.note_id,
+            checkpoint.deck_id,
+            checkpoint.preset_id,
+            checkpoint.states,
+        )?;
+        self.engine.restore_state(&checkpoint.features);
+        Ok(())
     }
 
     /// Probability of recall if each card were shown now. Queries do not
