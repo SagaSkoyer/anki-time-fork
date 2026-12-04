@@ -68,6 +68,9 @@ message CardStatsResponse {
   optional string original_deck = 22;
   optional float desired_retention = 23;
   repeated float fsrs_params = 24;
+  // RWKV-Instant probability of recall if shown now; not set for new cards
+  // or if the model could not make a prediction
+  optional float rwkv_retrievability = 25;
 }
 
 message GraphsRequest {

@@ -30,6 +30,10 @@ card-stats-custom-data = Custom Data
 card-stats-fsrs-stability = Stability
 card-stats-fsrs-difficulty = Difficulty
 card-stats-fsrs-retrievability = Retrievability
+# Short label for the FSRS probability of recall in the card info table.
+card-stats-fsrs-r = FSRS R
+# Short label for the RWKV-Instant probability of recall in the card info table.
+card-stats-rwkv-r = RWKV R
 card-stats-fsrs-forgetting-curve-title = Forgetting Curve
 card-stats-fsrs-forgetting-curve-first-week = First Week
 card-stats-fsrs-forgetting-curve-first-month = First Month

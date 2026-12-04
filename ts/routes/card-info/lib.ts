@@ -74,7 +74,7 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
         if (stats.fsrsRetrievability) {
             const retrievability = (stats.fsrsRetrievability * 100).toFixed(0);
             statsRows.push({
-                label: tr2.cardStatsFsrsRetrievability(),
+                label: tr2.cardStatsFsrsR(),
                 value: `${retrievability}%`,
             });
         }
@@ -83,6 +83,13 @@ export function rowsFromStats(stats: CardStatsResponse): StatsRow[] {
         statsRows.push({
             label: tr2.cardStatsEase(),
             value: `${stats.ease / 10}%`,
+        });
+    }
+    if (stats.rwkvRetrievability != null) {
+        const retrievability = (stats.rwkvRetrievability * 100).toFixed(0);
+        statsRows.push({
+            label: tr2.cardStatsRwkvR(),
+            value: `${retrievability}%`,
         });
     }
 
