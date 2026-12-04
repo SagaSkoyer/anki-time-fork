@@ -55,6 +55,14 @@ impl Collection {
             .map(|((state, seconds), decay)| {
                 fsrs::current_retrievability(state.into(), seconds as f32 / 86_400.0, decay)
             });
+        let rwkv_retrievability = if card.ctype == CardType::New {
+            None
+        } else {
+            // A failed prediction should not stop the card info from showing.
+            self.predict_recall(std::slice::from_ref(&card))
+                .ok()
+                .and_then(|predictions| predictions.first().copied())
+        };
 
         let original_deck = if card.original_deck_id == DeckId(0) {
             deck.clone()
@@ -99,6 +107,7 @@ impl Collection {
             revlog: self.stats_revlog_entries_with_memory_state(&card, revlog)?,
             memory_state: card.memory_state.map(Into::into),
             fsrs_retrievability,
+            rwkv_retrievability,
             custom_data: card.custom_data,
             fsrs_params: preset.fsrs_params().to_vec(),
             preset: preset.name,
