@@ -97,6 +97,13 @@ scheduling-time-budget-continue = { $continueReviewing } to keep going, weakest 
 # used in scheduling-time-budget-continue
 # "Continue reviewing to keep going, weakest cards first."
 scheduling-time-budget-continue-reviewing = Continue reviewing
+# $percent is a whole number, eg "85"
+scheduling-time-budget-reviewed-below = You reviewed all cards below { $percent }% predicted Retrievability.
+# $min and $max are the deck's minimum and maximum desired retention, eg "60" and "95"
+scheduling-time-budget-reviewed-below-under-target = You reviewed all cards below { $percent }% predicted Retrievability, below your { $min }–{ $max }% target.
+scheduling-time-budget-reviewed-below-in-target = You reviewed all cards below { $percent }% predicted Retrievability, inside your { $min }–{ $max }% target.
+scheduling-time-budget-reviewed-below-over-target = You reviewed all cards below { $percent }% predicted Retrievability: above your { $max }% maximum.
+scheduling-time-budget-new-limit-reached = There are more new cards available, but the daily limit of new cards has been reached. You can increase the limit in the deck options.
 
 ## Scheduler upgrade
 

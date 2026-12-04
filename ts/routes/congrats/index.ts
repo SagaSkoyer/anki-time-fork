@@ -15,7 +15,7 @@ import { mount } from "svelte";
 
 import CongratsPage from "./CongratsPage.svelte";
 
-const i18n = setupI18n({ modules: [ModuleName.SCHEDULING] });
+const i18n = setupI18n({ modules: [ModuleName.SCHEDULING, ModuleName.STATISTICS] });
 
 export async function setupCongrats(): Promise<void> {
     checkNightMode();

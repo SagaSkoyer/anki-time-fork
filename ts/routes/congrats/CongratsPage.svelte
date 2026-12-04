@@ -7,6 +7,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         CongratsInfoResponse,
         TimeBudgetCongrats,
     } from "@generated/anki/scheduler_pb";
+    import { GraphsResponse } from "@generated/anki/stats_pb";
     import { congratsInfo } from "@generated/backend";
     import * as tr from "@generated/ftl";
     import { bridgeLink } from "@tslib/bridgecommand";
@@ -14,7 +15,9 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     import Col from "$lib/components/Col.svelte";
     import Container from "$lib/components/Container.svelte";
 
-    import { buildNextLearnMsg } from "./lib";
+    import { daysToRevlogRange } from "../graphs/graph-helpers";
+    import RetentionOverTimeGraph from "../graphs/RetentionOverTimeGraph.svelte";
+    import { buildNextLearnMsg, buildReviewedBelowMsg } from "./lib";
     import { onMount } from "svelte";
 
     export let info: CongratsInfoResponse;
@@ -30,6 +33,28 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     // a deck studied with a time budget, before continuing past its goal
     let timeBudget: TimeBudgetCongrats | undefined;
     $: timeBudget = info.timeBudget?.continued === false ? info.timeBudget : undefined;
+    // the budget's minimum and maximum desired retention, if sent
+    function targetOf(
+        budget: TimeBudgetCongrats,
+    ): { min: number; max: number } | undefined {
+        const retention = budget.retentionOverTime;
+        return retention?.targetMin !== undefined && retention.targetMax !== undefined
+            ? { min: retention.targetMin, max: retention.targetMax }
+            : undefined;
+    }
+    let reviewedBelowMsg: string | undefined;
+    $: reviewedBelowMsg =
+        timeBudget?.lowestRecall === undefined
+            ? undefined
+            : buildReviewedBelowMsg(timeBudget.lowestRecall, targetOf(timeBudget));
+    // the graph only needs its own part of the stats
+    let retentionData: GraphsResponse | undefined;
+    $: retentionData = timeBudget?.retentionOverTime
+        ? new GraphsResponse({ retentionOverTime: timeBudget.retentionOverTime })
+        : undefined;
+    // the backend sends a year of history, as the stats screen does by default
+    const retentionRevlogRange = daysToRevlogRange(365);
+    const timeBudgetNewLimit = tr.schedulingTimeBudgetNewLimitReached();
     let nextLearnMsg: string;
     $: nextLearnMsg = buildNextLearnMsg(info);
     const today_reviews = tr.schedulingTodayReviewLimitReached();
@@ -61,7 +86,7 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
             {#if timeBudget}
                 <h1>
                     {timeBudget.timeUsedUp
-                        ? tr.schedulingTimeBudgetGoalReached()
+                        ? `⌛ ${tr.schedulingTimeBudgetGoalReached()}`
                         : tr.schedulingTimeBudgetNothingLeft()}
                 </h1>
 
@@ -70,31 +95,53 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
                         {@html continueTimeBudgetMsg}
                     </p>
                 {/if}
-            {:else}
-                <h1>{congrats}</h1>
-            {/if}
 
-            <p>{nextLearnMsg}</p>
-
-            {#if info.reviewRemaining}
-                <p>{today_reviews}</p>
-            {/if}
-
-            {#if info.newRemaining}
-                <p>{today_new}</p>
-            {/if}
-
-            {#if info.bridgeCommandsSupported}
-                {#if info.haveSchedBuried || info.haveUserBuried}
-                    <p>
-                        {@html buriedMsg}
-                    </p>
+                {#if reviewedBelowMsg}
+                    <p>{reviewedBelowMsg}</p>
                 {/if}
 
-                {#if !info.isFilteredDeck}
-                    <p>
-                        {@html customStudyMsg}
-                    </p>
+                {#if info.newRemaining}
+                    <p>{timeBudgetNewLimit}</p>
+                {/if}
+
+                {#if info.bridgeCommandsSupported}
+                    {#if info.haveSchedBuried || info.haveUserBuried}
+                        <p>
+                            {@html buriedMsg}
+                        </p>
+                    {/if}
+
+                    {#if !info.isFilteredDeck}
+                        <p>
+                            {@html customStudyMsg}
+                        </p>
+                    {/if}
+                {/if}
+            {:else}
+                <h1>{congrats}</h1>
+
+                <p>{nextLearnMsg}</p>
+
+                {#if info.reviewRemaining}
+                    <p>{today_reviews}</p>
+                {/if}
+
+                {#if info.newRemaining}
+                    <p>{today_new}</p>
+                {/if}
+
+                {#if info.bridgeCommandsSupported}
+                    {#if info.haveSchedBuried || info.haveUserBuried}
+                        <p>
+                            {@html buriedMsg}
+                        </p>
+                    {/if}
+
+                    {#if !info.isFilteredDeck}
+                        <p>
+                            {@html customStudyMsg}
+                        </p>
+                    {/if}
                 {/if}
             {/if}
 
@@ -106,6 +153,15 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         </div>
     </Col>
 </Container>
+
+{#if timeBudget && retentionData}
+    <div class="retention-graph">
+        <RetentionOverTimeGraph
+            sourceData={retentionData}
+            revlogRange={retentionRevlogRange}
+        />
+    </div>
+{/if}
 
 <style lang="scss">
     .congrats {
@@ -122,5 +178,10 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     .description {
         border: 1px solid var(--border);
         padding: 1em;
+    }
+
+    .retention-graph {
+        max-width: 40em;
+        margin: 1em auto 2em;
     }
 </style>

@@ -13,6 +13,7 @@ import "anki/decks.proto";
 import "anki/collection.proto";
 import "anki/config.proto";
 import "anki/deck_config.proto";
+import "anki/stats.proto";
 
 service SchedulerService {
   rpc GetQueuedCards(GetQueuedCardsRequest) returns (QueuedCards);
@@ -212,6 +213,14 @@ message TimeBudgetCongrats {
   bool time_used_up = 1;
   // ContinueTimeBudget was used today.
   bool continued = 2;
+  // The lowest predicted recall (0-1) of the review cards left, which every
+  // card studied today was below: RWKV-Instant's, or FSRS's if that cannot
+  // predict. Unset when no review card is left. Only filled in before
+  // continuing.
+  optional float lowest_recall = 3;
+  // The current deck's Retention Over Time graph, as the stats screen shows
+  // it. Only filled in before continuing.
+  optional stats.GraphsResponse.RetentionOverTime retention_over_time = 4;
 }
 
 message UnburyDeckRequest {
