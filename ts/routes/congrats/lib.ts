@@ -24,3 +24,10 @@ export function buildNextLearnMsg(info: CongratsInfoResponse): string {
     });
     return `${nextLearnDue} ${remaining}`;
 }
+
+/** A recall (0-1) as a whole percent, rounded down, so that "below" it stays
+true of every card that was studied. */
+export function wholePercentBelow(recall: number): number {
+    // the small margin keeps eg 0.29 from becoming 28
+    return Math.floor(recall * 100 + 1e-6);
+}

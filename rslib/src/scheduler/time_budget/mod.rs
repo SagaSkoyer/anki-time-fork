@@ -34,6 +34,7 @@ use std::collections::HashMap;
 
 use anki_proto::scheduler::time_budget_status_response;
 use anki_proto::scheduler::TimeBudgetStatusResponse;
+use fsrs::FSRS5_DEFAULT_DECAY;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -532,10 +533,56 @@ impl Collection {
             return Ok(None);
         };
         let session = self.time_budget_session(&active)?;
+        // only shown before continuing, and it scores every card
+        let (lowest_recall, retention_over_time) = if session.continued {
+            (None, None)
+        } else {
+            (
+                self.time_budget_lowest_recall(&active, deck_id)?,
+                // a year, as the stats screen shows by default
+                Some(self.current_deck_retention_over_time(365)?),
+            )
+        };
         Ok(Some(anki_proto::scheduler::TimeBudgetCongrats {
             time_used_up: session.remaining_secs <= 0,
             continued: session.continued,
+            lowest_recall,
+            retention_over_time,
         }))
+    }
+
+    /// The lowest predicted recall of the review cards the budget could
+    /// still show: the weakest card continuing would show. Every card below
+    /// it was studied (or answered as often as allowed today). Uses
+    /// RWKV-Instant, or FSRS if it cannot predict.
+    fn time_budget_lowest_recall(
+        &mut self,
+        active: &ActiveTimeBudget,
+        study_deck: DeckId,
+    ) -> Result<Option<f32>> {
+        let (cards, _) = self.time_budget_review_cards(active, study_deck)?;
+        if cards.is_empty() {
+            return Ok(None);
+        }
+        let recall = match self.predict_recall(&cards) {
+            Ok(recall) => recall,
+            Err(_) => {
+                let timing = self.timing_today()?;
+                cards
+                    .iter()
+                    .filter_map(|card| {
+                        let state = card.memory_state?;
+                        let seconds = card.seconds_since_last_review(&timing)?;
+                        Some(fsrs::current_retrievability(
+                            state.into(),
+                            seconds as f32 / 86_400.0,
+                            card.decay.unwrap_or(FSRS5_DEFAULT_DECAY),
+                        ))
+                    })
+                    .collect()
+            }
+        };
+        Ok(recall.into_iter().min_by(f32::total_cmp))
     }
 
     /// Time left for each deck with a budget. With `check_done`, also
@@ -857,6 +904,45 @@ impl Collection {
         active: &ActiveTimeBudget,
         study_deck: DeckId,
     ) -> Result<Vec<Candidate>> {
+        let (cards, answers_today) = self.time_budget_review_cards(active, study_deck)?;
+        let study_deck = self
+            .storage
+            .get_deck(study_deck)?
+            .or_not_found(study_deck)?;
+        let deck_ids = self.storage.deck_id_with_children(&study_deck)?;
+        let mut ids = String::new();
+        ids_to_string(&mut ids, &deck_ids);
+        let new_cards =
+            self.time_budget_new_cards(&study_deck, &ids, active.budget.limit_new_cards)?;
+        if cards.is_empty() {
+            return Ok(new_cards);
+        }
+        let retrievabilities = self.predict_recall(&cards)?;
+        Ok(cards
+            .iter()
+            .zip(retrievabilities)
+            .map(|(card, retrievability)| Candidate {
+                card_id: card.id,
+                retrievability,
+                learning: matches!(card.queue, CardQueue::Learn | CardQueue::DayLearn),
+                group: if answers_today.contains_key(&card.id) {
+                    CardGroup::ReReview
+                } else {
+                    CardGroup::FirstReview
+                },
+            })
+            .chain(new_cards)
+            .collect())
+    }
+
+    /// Learning, review and relearning cards of the study deck and its
+    /// subdecks, leaving out those at today's review cap, with the number of
+    /// times each card was answered today.
+    fn time_budget_review_cards(
+        &mut self,
+        active: &ActiveTimeBudget,
+        study_deck: DeckId,
+    ) -> Result<(Vec<Card>, HashMap<CardId, u32>)> {
         let study_deck = self
             .storage
             .get_deck(study_deck)?
@@ -883,28 +969,12 @@ impl Collection {
                 max_reviews == 0 || answers_today.get(card_id).copied().unwrap_or(0) < max_reviews
             })
             .collect();
-        let new_cards =
-            self.time_budget_new_cards(&study_deck, &ids, active.budget.limit_new_cards)?;
-        if card_ids.is_empty() {
-            return Ok(new_cards);
-        }
-        let cards = self.all_cards_for_ids(&card_ids, false)?;
-        let retrievabilities = self.predict_recall(&cards)?;
-        Ok(cards
-            .iter()
-            .zip(retrievabilities)
-            .map(|(card, retrievability)| Candidate {
-                card_id: card.id,
-                retrievability,
-                learning: matches!(card.queue, CardQueue::Learn | CardQueue::DayLearn),
-                group: if answers_today.contains_key(&card.id) {
-                    CardGroup::ReReview
-                } else {
-                    CardGroup::FirstReview
-                },
-            })
-            .chain(new_cards)
-            .collect())
+        let cards = if card_ids.is_empty() {
+            vec![]
+        } else {
+            self.all_cards_for_ids(&card_ids, false)?
+        };
+        Ok((cards, answers_today))
     }
 
     /// The RWKV-Instant probability of recall of each card if shown now, in
@@ -1605,12 +1675,25 @@ mod test {
         assert!(queued_ids(&mut col).is_empty());
         let congrats = col.congrats_info()?.time_budget.unwrap();
         assert!(congrats.time_used_up && !congrats.continued);
+        // the review left is the weakest card, at or above the minimum
+        let review_card = col.storage.get_card(review)?.unwrap();
+        let recall = col.predict_recall(&[review_card])?[0];
+        assert_eq!(congrats.lowest_recall, Some(recall));
+        assert!(recall >= 0.1);
+        // with the retention graph and the budget's target band
+        let retention = congrats.retention_over_time.unwrap();
+        assert_eq!(
+            (retention.target_min, retention.target_max),
+            (Some(0.1), Some(0.2))
+        );
 
         // continuing shows the review whatever its recall; time was the new
         // card's only limit, so it is not shown
         col.continue_time_budget()?;
         assert_eq!(queued_ids(&mut col), vec![review]);
-        assert!(col.congrats_info()?.time_budget.unwrap().continued);
+        let congrats = col.congrats_info()?.time_budget.unwrap();
+        assert!(congrats.continued && congrats.lowest_recall.is_none());
+        assert!(congrats.retention_over_time.is_none());
         let status = col.time_budget_status(true)?;
         assert!(status.decks[0].continued && !status.decks[0].done);
 
