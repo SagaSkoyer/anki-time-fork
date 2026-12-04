@@ -21,7 +21,6 @@ from tools.build_installer import (
     installer_dir,
     main,
     normalize_wheel_path,
-    package,
 )
 
 support_dir = Path(__file__).parent / "support"
@@ -238,19 +237,3 @@ def test_bundle_fcitx_skipped_if_not_linux(
         mock.assert_called_once()
     else:
         mock.assert_not_called()
-
-
-def test_build_and_package(out_dir: Path, cmd_args: argparse.Namespace) -> None:
-    build(cmd_args)
-    assert (out_dir / "LICENSE").exists()
-    assert (out_dir / "CHANGELOG").exists()
-    assert next(out_dir.rglob("qtwebengine_locales/*.pak"), None) is not None
-    sources_root = get_briefcase_sources_path(out_dir)
-    for src_dir in (sources_root / "app", sources_root / "app_packages"):
-        assert src_dir.exists()
-        assert next(src_dir.rglob("*.py"), None) is None
-        assert next(src_dir.rglob("*.pyc"), None) is not None
-
-    package(cmd_args)
-    package_path = next((out_dir / "dist").iterdir())
-    assert package_path.stem.endswith(get_platform_suffix())

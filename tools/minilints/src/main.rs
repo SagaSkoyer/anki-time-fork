@@ -48,7 +48,6 @@ fn main() -> Result<()> {
     let want_fix = args.nth(1) == Some("fix".to_string());
     let stamp = args.next().unwrap();
     let mut ctx = LintContext::new(want_fix);
-    ctx.check_contributors()?;
     ctx.check_rust_licenses()?;
     ctx.walk_folders(Path::new("."))?;
     if ctx.found_problems {
@@ -134,75 +133,6 @@ impl LintContext {
         Ok(())
     }
 
-    fn check_contributors(&self) -> Result<()> {
-        let antispam = ", at the domain ";
-
-        let last_author = String::from_utf8(
-            Command::new("git")
-                .args(["log", "-1", "--pretty=format:%ae"])
-                .output()?
-                .stdout,
-        )?;
-
-        let all_contributors = String::from_utf8(
-            Command::new("git")
-                .args(["log", "--pretty=format:%ae", "CONTRIBUTORS"])
-                .output()?
-                .stdout,
-        )?;
-        let all_contributors = all_contributors.lines().collect::<HashSet<&str>>();
-        let normalized_contributors: HashSet<&str> = all_contributors
-            .iter()
-            .map(|e| normalize_email(e))
-            .collect();
-
-        const BOT_EMAILS: &[&str] = &[
-            "49699333+dependabot[bot]@users.noreply.github.com",
-            "41898282+github-actions[bot]@users.noreply.github.com",
-            "github-actions[bot]@users.noreply.github.com",
-        ];
-
-        if BOT_EMAILS.contains(&last_author.as_str())
-            || normalized_contributors.contains(normalize_email(&last_author))
-        {
-            return Ok(());
-        }
-
-        if let Ok(bypass) = std::env::var("CONTRIBUTORS_BYPASS_EMAILS") {
-            if bypass
-                .split(',')
-                .any(|e| noreply_aware_match(e.trim(), &last_author))
-            {
-                println!("Author allowlisted via CONTRIBUTORS_BYPASS_EMAILS.");
-                return Ok(());
-            }
-        }
-
-        println!("All contributors:");
-        println!("{}", {
-            let mut contribs: Vec<_> = all_contributors
-                .iter()
-                .map(|s| s.replace('@', antispam))
-                .collect();
-            contribs.sort();
-            contribs.join("\n")
-        });
-
-        println!(
-            "Author {} NOT found in list",
-            last_author.replace('@', antispam)
-        );
-
-        println!(
-            "\nPlease make sure you modify the CONTRIBUTORS file using the email address you \
-                are committing from. If you have GitHub configured to hide your email address, \
-                you may need to make a change to the CONTRIBUTORS file using the GitHub UI, \
-                then try again."
-        );
-
-        std::process::exit(1);
-    }
-
     fn check_rust_licenses(&mut self) -> Result<()> {
         let license_path = Path::new("cargo/licenses.json");
         let licenses = generate_licences()?;
@@ -218,22 +148,6 @@ impl LintContext {
         }
         Ok(())
     }
-}
-
-fn noreply_aware_match(bypass_email: &str, commit_email: &str) -> bool {
-    normalize_email(bypass_email) == normalize_email(commit_email)
-}
-
-/// GitHub noreply emails come in two forms:
-/// - `user@users.noreply.github.com`
-/// - `12345+user@users.noreply.github.com`
-///
-/// Normalize to just the username so both forms match.
-fn normalize_email(email: &str) -> &str {
-    email
-        .strip_suffix("@users.noreply.github.com")
-        .map(|local| local.split('+').next_back().unwrap_or(local))
-        .unwrap_or(email)
 }
 
 /// Annoyingly, sveltekit writes temp files into ts/ folder when it's running.

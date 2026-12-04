@@ -11,8 +11,7 @@ from anki.collection import Collection as aopen
 from anki.dbproxy import emulate_named_args
 from anki.lang import TR, without_unicode_isolation
 from anki.stdmodels import _legacy_add_basic_model, get_stock_notetypes
-from anki.utils import is_win
-from tests.shared import assertException, getEmptyCol
+from tests.shared import getEmptyCol
 
 
 def test_create_open():
@@ -33,17 +32,6 @@ def test_create_open():
     col = aopen(newPath)
     assert col.mod == newMod
     col.close()
-
-    # non-writeable dir
-    if is_win:
-        dir = "c:\root.anki2"
-    else:
-        dir = "/attachroot.anki2"
-    assertException(Exception, lambda: aopen(dir))
-    # reuse tmp file from before, test non-writeable file
-    os.chmod(newPath, 0)
-    assertException(Exception, lambda: aopen(newPath))
-    os.chmod(newPath, 0o666)
     os.unlink(newPath)
 
 

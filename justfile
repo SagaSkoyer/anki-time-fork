@@ -137,7 +137,7 @@ lint:
 fix-lint:
     {{ ninja }} fix:ruff fix:eslint
 
-# Run minilints (copyright, contributors, licenses)
+# Run minilints (copyright, licenses)
 minilints:
     {{ ninja }} check:minilints
 
