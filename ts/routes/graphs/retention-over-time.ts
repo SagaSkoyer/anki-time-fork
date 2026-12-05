@@ -104,6 +104,26 @@ export function targetBand(data: GraphsResponse): TargetBand | undefined {
     };
 }
 
+/**
+ * Offsets (0 at 100%, 1 at the bottom of the graph) of the band gradient's
+ * stops: the top, the middle of each of the five bands (above the target, the
+ * upper rest of the target, the ideal band, the lower rest of the target,
+ * below the target) and the bottom.
+ */
+export function gradientStops(band: TargetBand, yMin: number): number[] {
+    const offset = (value: number): number => Math.min(1, Math.max(0, (1 - value) / (1 - yMin)));
+    const middle = (a: number, b: number): number => offset((a + b) / 2);
+    return [
+        0,
+        middle(1, band.max),
+        middle(band.max, band.idealMax),
+        middle(band.idealMax, band.idealMin),
+        middle(band.idealMin, band.min),
+        middle(band.min, yMin),
+        1,
+    ];
+}
+
 function percent(value: number): string {
     return localizedNumber(value * 100, 1);
 }
@@ -157,22 +177,20 @@ export function renderRetentionOverTime(
         )
         .attr("direction", "ltr");
 
-    // shade above the target (yellow), the ideal band (green), the rest of
-    // the target either side of it (paler green) and below the target (red)
-    const shade = (klass: string, top: number, bottom: number): void => {
-        svg.select(`rect.${klass}`)
-            .attr("display", band ? null : "none")
-            .attr("x", bounds.marginLeft)
-            .attr("width", bounds.width - bounds.marginLeft - bounds.marginRight)
+    // one vertical gradient behind the plot: yellow above the target, green
+    // strongest in the middle of the ideal band, red below the target
+    svg.select("rect.band-gradient")
+        .attr("display", band ? null : "none")
+        .attr("x", bounds.marginLeft)
+        .attr("y", y(1)!)
+        .attr("width", bounds.width - bounds.marginLeft - bounds.marginRight)
+        .attr("height", y(yMin)! - y(1)!);
+    if (band) {
+        svg.selectAll<SVGStopElement, number>(".band-gradient stop")
+            .data(gradientStops(band, yMin))
             .transition(trans)
-            .attr("y", band ? y(top)! : 0)
-            .attr("height", band ? Math.max(0, y(bottom)! - y(top)!) : 0);
-    };
-    shade("band-above", 1, band?.max ?? 1);
-    shade("band-target-high", band?.max ?? 1, band?.idealMax ?? 1);
-    shade("band-ideal", band?.idealMax ?? 1, band?.idealMin ?? 1);
-    shade("band-target-low", band?.idealMin ?? 1, band?.min ?? 1);
-    shade("band-below", band?.min ?? 1, yMin);
+            .attr("offset", (offset) => offset);
+    }
 
     const path = line<RetentionPoint>()
         .defined((p) => p.retention !== undefined)

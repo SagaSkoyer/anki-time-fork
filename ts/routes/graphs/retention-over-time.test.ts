@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import type { GraphsResponse } from "@generated/anki/stats_pb";
 import { GraphRange } from "./graph-helpers";
 
-import { rollingRetention, targetBand } from "./retention-over-time";
+import { gradientStops, rollingRetention, targetBand } from "./retention-over-time";
 
 function day(reviews: number, passed: number) {
     return { reviews, passed };
@@ -65,5 +65,22 @@ describe("targetBand", () => {
             idealMin: 0.6,
             idealMax: 0.95,
         });
+    });
+});
+
+describe("gradientStops", () => {
+    test("puts a stop in the middle of each band", () => {
+        // graph from 75% to 100%: 0.05 of retention is a fifth of the height
+        const stops = gradientStops({ min: 0.8, max: 0.95, idealMin: 0.85, idealMax: 0.9 }, 0.75);
+        const expected = [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1];
+        expect(stops).toHaveLength(expected.length);
+        stops.forEach((stop, i) => expect(stop).toBeCloseTo(expected[i]));
+    });
+
+    test("stays in order when bands are empty", () => {
+        // a target up to 100%, and the ideal band the whole target
+        const stops = gradientStops({ min: 0.8, max: 1, idealMin: 0.8, idealMax: 1 }, 0.75);
+        expect([...stops].sort((a, b) => a - b)).toEqual(stops);
+        expect(stops[1]).toBe(0);
     });
 });
