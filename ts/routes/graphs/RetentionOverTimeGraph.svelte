@@ -46,7 +46,14 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
     <svg bind:this={svg} viewBox={`0 0 ${bounds.width} ${bounds.height}`}>
         <defs>
-            <linearGradient class="band-gradient" id={gradientId} x1="0" x2="0" y1="0" y2="1">
+            <linearGradient
+                class="band-gradient"
+                id={gradientId}
+                x1="0"
+                x2="0"
+                y1="0"
+                y2="1"
+            >
                 <stop class="above" offset="0" />
                 <stop class="above" offset="0" />
                 <stop class="target-edge" offset="0" />
