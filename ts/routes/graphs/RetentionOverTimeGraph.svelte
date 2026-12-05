@@ -2,6 +2,10 @@
 Copyright: Ankitects Pty Ltd and contributors
 License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 -->
+<script context="module" lang="ts">
+    let instances = 0;
+</script>
+
 <script lang="ts">
     import type { GraphsResponse } from "@generated/anki/stats_pb";
     import * as tr from "@generated/ftl";
@@ -21,6 +25,8 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     let graphRange: GraphRange = GraphRange.ThreeMonths;
 
     const bounds = defaultGraphBounds();
+    // the page can hold more than one of these graphs, so ids must differ
+    const gradientId = `retention-band-gradient-${instances++}`;
 
     let svg: HTMLElement | SVGElement | null = null;
 
@@ -39,11 +45,18 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     </InputBox>
 
     <svg bind:this={svg} viewBox={`0 0 ${bounds.width} ${bounds.height}`}>
-        <rect class="band-above" />
-        <rect class="band-target-high" />
-        <rect class="band-ideal" />
-        <rect class="band-target-low" />
-        <rect class="band-below" />
+        <defs>
+            <linearGradient class="band-gradient" id={gradientId} x1="0" x2="0" y1="0" y2="1">
+                <stop class="above" offset="0" />
+                <stop class="above" offset="0" />
+                <stop class="target-edge" offset="0" />
+                <stop class="ideal" offset="0" />
+                <stop class="target-edge" offset="0" />
+                <stop class="below" offset="0" />
+                <stop class="below" offset="1" />
+            </linearGradient>
+        </defs>
+        <rect class="band-gradient" fill="url(#{gradientId})" />
         <path class="retention-line" />
         <HoverColumns />
         <AxisTicks {bounds} />
@@ -76,29 +89,28 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     $target: #22c55e;
     $below: #ef4444;
 
-    .band-above,
-    .band-target-high,
-    .band-ideal,
-    .band-target-low,
-    .band-below {
-        fill-opacity: 0.15;
+    .band-gradient {
         pointer-events: none;
     }
-    .band-above {
-        fill: $above;
-    }
-    .band-ideal {
-        fill: $target;
-    }
-    // the rest of the target band, either side of the ideal one: the same
-    // green, paler
-    .band-target-high,
-    .band-target-low {
-        fill: $target;
-        fill-opacity: 0.06;
-    }
-    .band-below {
-        fill: $below;
+    // the band colours as they were, but blended: each is strongest in the
+    // middle of its band
+    stop {
+        &.above {
+            stop-color: $above;
+            stop-opacity: 0.18;
+        }
+        &.target-edge {
+            stop-color: $target;
+            stop-opacity: 0.06;
+        }
+        &.ideal {
+            stop-color: $target;
+            stop-opacity: 0.18;
+        }
+        &.below {
+            stop-color: $below;
+            stop-opacity: 0.18;
+        }
     }
     .band-key {
         display: flex;
@@ -115,14 +127,19 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
         height: 0.8em;
         margin-inline-end: 0.3em;
         vertical-align: middle;
+        // small pieces of the gradient, as the graph blends them
         &.above {
-            background: rgba($above, 0.3);
+            background: linear-gradient(rgba($above, 0.35), rgba($target, 0.15));
         }
         &.target {
-            background: rgba($target, 0.3);
+            background: linear-gradient(
+                rgba($target, 0.12),
+                rgba($target, 0.35),
+                rgba($target, 0.12)
+            );
         }
         &.below {
-            background: rgba($below, 0.3);
+            background: linear-gradient(rgba($target, 0.15), rgba($below, 0.35));
         }
     }
     .retention-line {
