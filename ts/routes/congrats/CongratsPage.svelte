@@ -82,91 +82,98 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
 
 <Container --gutter-block="1rem" --gutter-inline="2px" breakpoint="sm">
     <Col --col-justify="center">
-        <div class="congrats">
-            {#if timeBudget}
-                <h1>
-                    {timeBudget.timeUsedUp
-                        ? `⌛ ${tr.schedulingTimeBudgetGoalReached()}`
-                        : tr.schedulingTimeBudgetNothingLeft()}
-                </h1>
+        <div class="congrats-column">
+            <div class="congrats">
+                {#if timeBudget}
+                    <h1>
+                        {timeBudget.timeUsedUp
+                            ? `⌛ ${tr.schedulingTimeBudgetGoalReached()}`
+                            : tr.schedulingTimeBudgetNothingLeft()}
+                    </h1>
 
-                {#if info.bridgeCommandsSupported}
-                    <p>
-                        {@html continueTimeBudgetMsg}
-                    </p>
-                {/if}
-
-                {#if reviewedBelowMsg}
-                    <p>{reviewedBelowMsg}</p>
-                {/if}
-
-                {#if info.newRemaining}
-                    <p>{timeBudgetNewLimit}</p>
-                {/if}
-
-                {#if info.bridgeCommandsSupported}
-                    {#if info.haveSchedBuried || info.haveUserBuried}
+                    {#if info.bridgeCommandsSupported}
                         <p>
-                            {@html buriedMsg}
+                            {@html continueTimeBudgetMsg}
                         </p>
                     {/if}
 
-                    {#if !info.isFilteredDeck}
-                        <p>
-                            {@html customStudyMsg}
-                        </p>
-                    {/if}
-                {/if}
-            {:else}
-                <h1>{congrats}</h1>
-
-                <p>{nextLearnMsg}</p>
-
-                {#if info.reviewRemaining}
-                    <p>{today_reviews}</p>
-                {/if}
-
-                {#if info.newRemaining}
-                    <p>{today_new}</p>
-                {/if}
-
-                {#if info.bridgeCommandsSupported}
-                    {#if info.haveSchedBuried || info.haveUserBuried}
-                        <p>
-                            {@html buriedMsg}
-                        </p>
+                    {#if reviewedBelowMsg}
+                        <p>{reviewedBelowMsg}</p>
                     {/if}
 
-                    {#if !info.isFilteredDeck}
-                        <p>
-                            {@html customStudyMsg}
-                        </p>
+                    {#if info.newRemaining}
+                        <p>{timeBudgetNewLimit}</p>
+                    {/if}
+
+                    {#if info.bridgeCommandsSupported}
+                        {#if info.haveSchedBuried || info.haveUserBuried}
+                            <p>
+                                {@html buriedMsg}
+                            </p>
+                        {/if}
+
+                        {#if !info.isFilteredDeck}
+                            <p>
+                                {@html customStudyMsg}
+                            </p>
+                        {/if}
+                    {/if}
+                {:else}
+                    <h1>{congrats}</h1>
+
+                    <p>{nextLearnMsg}</p>
+
+                    {#if info.reviewRemaining}
+                        <p>{today_reviews}</p>
+                    {/if}
+
+                    {#if info.newRemaining}
+                        <p>{today_new}</p>
+                    {/if}
+
+                    {#if info.bridgeCommandsSupported}
+                        {#if info.haveSchedBuried || info.haveUserBuried}
+                            <p>
+                                {@html buriedMsg}
+                            </p>
+                        {/if}
+
+                        {#if !info.isFilteredDeck}
+                            <p>
+                                {@html customStudyMsg}
+                            </p>
+                        {/if}
                     {/if}
                 {/if}
-            {/if}
 
-            {#if info.deckDescription}
-                <div class="description">
-                    {@html info.deckDescription}
+                {#if info.deckDescription}
+                    <div class="description">
+                        {@html info.deckDescription}
+                    </div>
+                {/if}
+            </div>
+
+            <!-- in the same column as the text above, so both share one width -->
+            {#if timeBudget && retentionData}
+                <div class="retention-graph">
+                    <RetentionOverTimeGraph
+                        sourceData={retentionData}
+                        revlogRange={retentionRevlogRange}
+                    />
                 </div>
             {/if}
         </div>
     </Col>
 </Container>
 
-{#if timeBudget && retentionData}
-    <div class="retention-graph">
-        <RetentionOverTimeGraph
-            sourceData={retentionData}
-            revlogRange={retentionRevlogRange}
-        />
-    </div>
-{/if}
-
 <style lang="scss">
+    .congrats-column {
+        width: 100%;
+        max-width: 30em;
+    }
+
     .congrats {
         margin-top: 2em;
-        max-width: 30em;
         font-size: var(--font-size);
 
         :global(a) {
@@ -181,7 +188,6 @@ License: GNU AGPL, version 3 or later; http://www.gnu.org/licenses/agpl.html
     }
 
     .retention-graph {
-        max-width: 40em;
-        margin: 1em auto 2em;
+        margin: 1em 0 2em;
     }
 </style>
